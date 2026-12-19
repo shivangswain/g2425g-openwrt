@@ -2311,8 +2311,9 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr, ch
 	if (c->ebl_valid)
 		len += sysfs_emit_at(buf, len, "ebl_t3_preranged_bytes=%u\nebl_t3_ranged_bytes=%u\n",
 				     c->ebl[0], c->ebl[1]);
-	len += sysfs_emit_at(buf, len, "o3_preamble=%s\no3_preamble_switches=%u\n",
-			     c->o3_preranged ? "preranged" : "ranged", c->o3_preamble_switches);
+	len += sysfs_emit_at(buf, len, "o3_preamble=%s\no3_preamble_switches=%u\nlate_starts=%u\n",
+			     c->o3_preranged ? "preranged" : "ranged", c->o3_preamble_switches,
+			     c->late_starts);
 	mutex_unlock(&o->lock);
 	return len;
 }

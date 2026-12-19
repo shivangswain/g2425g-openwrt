@@ -1122,3 +1122,32 @@ window ends at TO1 with SN responses sent but no ONU-ID, it uses the other state
 window. It stays on the one that got an ONU-ID. `2` and `3` fix the choice. Status:
 `o3_preamble=ranged|preranged`, `o3_preamble_switches`. Not yet tested on the other OLT type.
 
+
+### 13.5 MAC interrupt bits in stock, and TX late start (2026-12-19, issue #89)
+
+Stock `gpon_isr()` (`xpon.ko`) reads G_INT_STATUS 0x008, writes it back to clear it, and for
+most bits only prints a line when its debug flags are on. What each bit's print says:
+
+| bit | stock message | stock action |
+|---|---|---|
+| 16 | Rx error | print, dump DBG_GRP_0/1 and the GEM HEC counters |
+| 17 | FIFO error | `dbgtoMem` log |
+| 18 | Burst and single grant buffer mismatch | print, superframe counter |
+| 19 | Tx local time late | print only |
+| 20 | PHY_RX_EOF signal error | print only |
+| 24 | SN request received in O5 | print |
+| 25 | EqD adjustment done in O5 | print |
+| 26 / 29 | DS / US FEC change | own handler (not read here) |
+| 27 / 28 | FWI / LWI | own handler (not read here) |
+| 30 | OLT stop time error with US FEC on | own handler (not read here) |
+
+`gpon_dbg_grp_err_check()` prints the DBG_GRP_1 "TX start time is later than TX counter" bit
+and clears both groups. No path turns the laser off on bit 18 or 19. Stock's rogue-ONU handling
+is in the optics (`rogueOnuDisableTxPowerFlag`, `xmcs_set_rogue_state`).
+
+The reporter of #89 (an OLT of the same type as Tata's, EqD about 289,300 bits) sees bit 19 on
+every attempt, in O4 (EqD still 0) as well as in O5, with the burst counters in step. EqD does
+not explain it: it fires before ranging too. gpon-onu r12 follows stock: bit 19 is counted
+(`late_starts` in status) and logged once per laser-on, and no longer halts. Bit 18 still halts
+as before. The burst counter checks (more PHY than MAC bursts, more bursts than frames,
+counters moving with the laser off) stay the rogue guard.

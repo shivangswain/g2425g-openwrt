@@ -877,20 +877,70 @@ static void t_rogue(void)
 	run(1000, true, 20);
 	CHECK(!C.halted && F.laser && C.burst_excess == 1);
 
-	setup("rogue: late burst status", true);
+	setup("rogue: grant buffer mismatch with bursts out halts", true);
 	to_o5();
-	F.int_status |= ONU_INT_TX_LATE_START;
+	F.int_status |= ONU_INT_BST_SGL_DIFF;
 	run(20, true, 1);
 	CHECK(C.halted && !F.laser);
-	CHECK(!strcmp(C.halt_reason, "MAC reported a late or mismatched upstream burst"));
+	CHECK(!strcmp(C.halt_reason, "MAC reported a burst and grant buffer mismatch"));
 
-	/* issue #89: the bit with no burst sent since laser on */
-	setup("rogue: late burst status with no burst sent does not halt at once", true);
+	/*
+	 * issue #89 (follow-up): TX late start (bit 19) with bursts flowing,
+	 * in O4 and O5, on every poll. Stock only prints it: no halt, counted.
+	 */
+	setup("late start with bursts flowing: logged and counted, no halt", true);
+	to_o3();
+	rx_assign(ONU_ID, SN);
+	CHECK(C.pp.state == ONU_O4);
+	F.int_status |= ONU_INT_TX_LATE_START | ONU_INT_RANGING_REQ_RECV |
+			ONU_INT_SN_ONU_SEND_O4;
+	run(20, true, 1);
+	CHECK(!C.halted && F.laser && C.late_starts == 1 && C.late_start_logged);
+	rx_ranging(ONU_ID, 289317);
+	CHECK(C.pp.state == ONU_O5 && F.eqd == 289317);
+	{
+		int i;
+
+		for (i = 0; i < 50; i++) {
+			F.int_status |= ONU_INT_TX_LATE_START;
+			run(20, true, 3);
+		}
+	}
+	CHECK(!C.halted && F.laser && C.pp.state == ONU_O5 && C.late_starts == 51);
+	CHECK(F.crit_events == 0 && C.rogue_idle_polls == 0);
+	/* the burst counter checks still guard: a PHY burst the MAC did not send */
+	F.phy_bursts += 3;
+	run(100, true, 1);
+	CHECK(C.halted && !F.laser);
+
+	setup("late start with no burst sent: no halt either", true);
 	CHECK(arm() == 0);
 	rx_uo();
 	rx_ebl();
 	CHECK(F.laser && C.pp.state == ONU_O3);
-	F.int_status |= ONU_INT_TX_LATE_START;
+	{
+		int i;
+
+		for (i = 0; i < 10; i++) {
+			F.int_status |= ONU_INT_TX_LATE_START;
+			run(20, true, 0);
+		}
+	}
+	CHECK(!C.halted && F.laser && C.late_starts == 10 && C.rogue_idle_polls == 0);
+	onu_ctl_disarm(&C, "test");
+	CHECK(!F.laser && C.late_starts == 10);
+	CHECK(arm() == 0);
+	rx_uo();
+	CHECK(F.laser && !C.late_start_logged);	/* logged again per laser-on */
+	run(20, true, 0);
+
+	/* issue #89: the mismatch bit with no burst sent since laser on */
+	setup("rogue: grant buffer mismatch with no burst sent does not halt at once", true);
+	CHECK(arm() == 0);
+	rx_uo();
+	rx_ebl();
+	CHECK(F.laser && C.pp.state == ONU_O3);
+	F.int_status |= ONU_INT_BST_SGL_DIFF;
 	run(20, true, 0);
 	CHECK(!C.halted && F.laser && C.rogue_idle_polls == 1);
 	run(20, true, 0);		/* the bit went away */
@@ -903,13 +953,13 @@ static void t_rogue(void)
 	F.int_status |= ONU_INT_BST_SGL_DIFF;
 	run(20, true, 0);		/* the third poll in a row */
 	CHECK(C.halted && !F.laser);
-	CHECK(!strcmp(C.halt_reason, "MAC reported a late or mismatched upstream burst with none sent"));
+	CHECK(!strcmp(C.halt_reason, "MAC reported a burst and grant buffer mismatch with none sent"));
 
-	setup("rogue: idle late burst count restarts at laser on", true);
+	setup("rogue: idle mismatch count restarts at laser on", true);
 	CHECK(arm() == 0);
 	rx_uo();
 	rx_ebl();
-	F.int_status |= ONU_INT_TX_LATE_START;
+	F.int_status |= ONU_INT_BST_SGL_DIFF;
 	run(20, true, 0);
 	CHECK(C.rogue_idle_polls == 1);
 	onu_ctl_disarm(&C, "TO1 expired too often");
