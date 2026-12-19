@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Serial-only hardware description for offline testing. No flash device.
+/dts-v1/;
+
+#include "en7528.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+
+/* Suppress flash discovery altogether. An initialized BMT can update NAND. */
+/delete-node/ &spi_ctrl;
+/delete-node/ &switch;
+/delete-node/ &ethernet;
+/delete-node/ &pcie0;
+/delete-node/ &pcie1;
+/delete-node/ &usb;
+
+/ {
+	model = "Nokia G-2425G-A 3TN00562DBAA RAM prototype";
+	compatible = "nokia,g-2425g-3tn00562dbaa-ram", "econet,en7528";
+
+	aliases {
+		serial0 = &uart;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "console=ttyS0,115200n8 panic=5";
+	};
+
+	/* Follow the port's 240 MiB limit to exclude the upper 16 MiB. */
+	memory@0 {
+		device_type = "memory";
+		reg = <0 0x0f000000>;
+	};
+
+	wdt_bus_clk: wdt-bus-clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <225000000>;
+	};
+
+	watchdog@1fbf0100 {
+		compatible = "econet,en7528-wdt";
+		reg = <0x1fbf0100 0x40>;
+		clocks = <&wdt_bus_clk>;
+		clock-names = "bus";
+	};
+};
+
+/* Preserve the port's optical TX disable request. No PON driver nodes. */
+&pinctrl {
+	opt-txdis-hog {
+		gpio-hog;
+		gpios = <21 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "pon-tx-disable";
+	};
+};
