@@ -1,7 +1,4 @@
 # SPDX-License-Identifier: GPL-2.0-only
-from pathlib import Path
-import subprocess
-import tempfile
 import unittest
 
 from layout import HERE, Region, classify, parse
@@ -37,52 +34,27 @@ class SlotTests(unittest.TestCase):
             with self.subTest(delta=delta), self.assertRaises(ValueError):
                 check_bounds(self.stock, edited, self.block)
 
-    def make_sysfs(self, base, table):
-        cursor = 0
+    def report(self, table):
+        out, cursor = [], 0
         for i, (name, size, erase) in enumerate(parse(table)):
-            path = base / f"mtd{i}"
-            path.mkdir()
             # A synthetic nested filesystem ending exactly at the parent boundary.
             start = cursor - size if name == "rootfs" else cursor
-            for key, value in (("offset", start), ("size", size),
-                               ("erasesize", erase), ("writesize", erase // 64)):
-                (path / key).write_text(f"{value}\n")
+            out.append(f"mtd{i} {start} {size} {erase} {erase // 64}")
             cursor = start + size
-        (base / "mtd0ro").mkdir()
-
-    def collect(self, base):
-        return subprocess.run(["sh", HERE / "offsets.sh", base], capture_output=True,
-                              text=True, check=True).stdout
+        return "\n".join(out)
 
     def test_metadata_from_stock_a(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.make_sysfs(Path(tmp), self.a)
-            report = self.collect(tmp)
-            self.assertEqual(check_offsets(self.a, report), (self.stock, self.block // 64))
+        self.assertEqual(check_offsets(self.a, self.report(self.a)),
+                         (self.stock, self.block // 64))
 
     def test_running_b_is_not_a_target(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.make_sysfs(Path(tmp), self.b)
-            with self.assertRaisesRegex(ValueError, "Slot B is running"):
-                check_offsets(self.b, self.collect(tmp))
-
-    def test_missing_or_invalid_sysfs_value(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.make_sysfs(Path(tmp), self.a)
-            file = Path(tmp) / "mtd4/offset"
-            file.write_text("unknown\n")
-            with self.assertRaises(subprocess.CalledProcessError):
-                self.collect(tmp)
-            file.unlink()
-            with self.assertRaises(subprocess.CalledProcessError):
-                self.collect(tmp)
+        with self.assertRaisesRegex(ValueError, "Slot B is running"):
+            check_offsets(self.b, self.report(self.b))
 
     def test_reject_bad_reports(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.make_sysfs(Path(tmp), self.a)
-            report = self.collect(tmp)
+        report = self.report(self.a)
         rows = report.splitlines()
-        for bad in (report + rows[-1], "\n".join(rows[1:]), report.replace("mtd3", "mtd2")):
+        for bad in (report + "\n" + rows[-1], "\n".join(rows[1:]), report.replace("mtd3", "mtd2")):
             with self.assertRaises(ValueError):
                 check_offsets(self.a, bad)
         # Test every reported offset (including rootfs) and geometry field independently.

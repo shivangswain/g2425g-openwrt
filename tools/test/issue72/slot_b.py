@@ -1,17 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Host-only slot B model. This module does not open flash or build images."""
-import argparse
-from pathlib import Path
 import re
 
-from layout import HERE, Region, classify, parse, region_name, saved_table
+from layout import HERE, Region, classify, parse, region_name
+
+NAMES = ("UBI_OFF", "ERASE_BLK", "SLOT_SIZE", "SLOT_SIZE_415M", "HDR2_LEN", "HDR2_LOAD_ADDR")
 
 
 def flash_constants():
     header = (HERE.parents[1] / "flash/common.h").read_text()
-    values = dict(re.findall(r"^#define\s+(UBI_OFF|ERASE_BLK|SLOT_SIZE)\s+(0x[\da-fA-F]+)u$",
-                             header, re.M))
-    return {key: int(values[key], 16) for key in ("UBI_OFF", "ERASE_BLK", "SLOT_SIZE")}
+    values = dict(re.findall(r"^#define\s+(\w+)\s+(0x[\da-fA-F]+)u$", header, re.M))
+    return {key: int(values[key], 16) for key in NAMES}
 
 
 def check_bounds(stock, regions, erase):
@@ -44,18 +43,18 @@ def model_b(stock):
 
 
 def check_offsets(table, report):
-    """Compare every saved sysfs row with the table and its inferred logical offset."""
+    """Compare every reported row with the table and its inferred logical offset."""
     active, stock = classify(table)
     rows = parse(table)
     lines = report.splitlines()
     if len(lines) != len(rows):
-        raise ValueError("Incomplete or extra sysfs rows")
+        raise ValueError("Incomplete or extra rows")
     page_size = None
     for i, ((name, size, erase), line) in enumerate(zip(rows, lines)):
         fields = line.split()
         if len(fields) != 5 or fields[0] != f"mtd{i}" or not all(
                 re.fullmatch(r"[0-9]+", v) for v in fields[1:]):
-            raise ValueError(f"Malformed sysfs row for mtd{i}")
+            raise ValueError(f"Malformed row for mtd{i}")
         offset, length, block, page = map(int, fields[1:])
         if (length, block) != (size, erase) or not page or block % page or page & (page - 1):
             raise ValueError(f"Geometry mismatch for {name}")
@@ -73,19 +72,3 @@ def check_offsets(table, report):
     if rows[0][2] != flash_constants()["ERASE_BLK"]:
         raise ValueError("Erase size differs from port")
     return stock, page_size
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("table", type=Path, help="Saved stock /proc/mtd")
-    parser.add_argument("offsets", type=Path, help="Saved output of offsets.sh")
-    args = parser.parse_args()
-    try:
-        stock, page = check_offsets(saved_table(args.table), saved_table(args.offsets))
-        regions = model_b(stock)
-    except (ValueError, OSError) as error:
-        parser.exit(1, f"Unverified. {error}\n")
-    print(f"Saved logical offsets match the model. Stock A active. Page size {page} bytes.")
-    for name, part in regions.items():
-        print(f"Modelled {name}: [{part.start:#x}, {part.end:#x})")
-    print("No bootloader, remapping or recovery check. Installation remains unsupported.")

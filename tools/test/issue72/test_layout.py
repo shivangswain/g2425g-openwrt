@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 import re
 import unittest
-from layout import HERE, MIB, Region, classify, parse
+from layout import HERE, Region, classify, parse
+from slot_b import flash_constants
 
 
 class LayoutTests(unittest.TestCase):
@@ -21,7 +22,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(first["A"].overlap(first["B"]), 0)
 
     def test_published_slot_size(self):
-        self.assertEqual(classify(self.a)[1]["A"].length, 83 * MIB // 2)
+        self.assertEqual(classify(self.a)[1]["A"].length, flash_constants()["SLOT_SIZE_415M"])
 
     def test_nested_rootfs_size_can_vary(self):
         for s in (self.a, self.b):
@@ -44,6 +45,11 @@ class LayoutTests(unittest.TestCase):
             self.assertTrue(parse(sample))
             with self.assertRaises(ValueError):
                 classify(sample)
+
+    def test_installer_knows_the_same_table(self):
+        script = (HERE.parents[2] / "installer/install.sh").read_text()
+        table = script.split("EXPECT72='", 1)[1].split("'", 1)[0].replace("ROOTFS", "01000000")
+        self.assertEqual(classify(self.a.splitlines()[0] + "\n" + table), classify(self.a))
 
     def test_invalid_tables(self):
         root_size = next(n for name, n, _ in parse(self.a) if name == "rootfs")

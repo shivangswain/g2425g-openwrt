@@ -11,24 +11,34 @@ They contain partition metadata only. Neither table is a dump from the target un
 Run `sh tools/test/issue72/test.sh` from the repository root with Python 3 on
 the host. To classify an existing local copy of a stock partition table, use
 `python3 tools/test/issue72/layout.py path/to/saved-table.txt`. A match only
-identifies the layout. Keep the installer refusal in place.
+identifies the layout. The installer recognises it too, prints diagnostics and
+writes nothing.
 
-## Compare reported offsets
+## Read the addresses from a stock backup
 
-On an authorised stock console, save the output of `cat /proc/mtd` and
-`sh offsets.sh` from the same boot as separate local text files. The latter
-only reads offset, size, erase size and write size from sysfs. It never opens
-a flash device. Keep the reports outside the checkout. On the host run
+The stock 3.18 kernel has no `offset` files in sysfs, so the running system
+cannot report where its partitions start. The firmware itself can. The stock
+kernel has a partition table with explicit offsets compiled in, and the
+bootloader hard-codes the addresses of slot B and the boot flags.
+
+On the PC, with a root login to the stock firmware, run
 
 ```sh
-python3 tools/test/issue72/slot_b.py saved-table.txt saved-offsets.txt
+sh tools/test/issue72/collect.sh NEW_DIRECTORY USER@ROUTER
+python3 -B tools/test/issue72/stock_map.py NEW_DIRECTORY
 ```
 
-This compares each reported logical offset and the geometry against the
-table. It rejects incomplete reports, a rootfs outside the running slot,
-and a running slot B. If the stock kernel omits offsets, stop here. Do
-not substitute inferred values. A match cannot prove bad-block remapping,
-image validity, bootloader behaviour or a working fallback.
+`collect.sh` asks for the login once and only reads on the router. It saves
+`/proc/mtd`, the geometry, kernel messages, the bootloader, both slots and both
+flag areas, and compares each with a second read. `--all` saves every partition
+except the nested rootfs. Areas in use can change between the two reads. The
+directory must be new and outside any Git checkout. It holds private data.
+
+`stock_map.py` works offline. It stops at the first disagreement between
+`/proc/mtd`, the CRC of the running slot, the kernel's partition table, the
+bootloader's addresses and the model. It also stops if slot B is running. A pass
+does not prove bad-block remapping, the fail counter or a working fallback. The
+tests use synthetic firmware. No real backup has been checked yet.
 
 ## Check the device trees
 
@@ -66,7 +76,7 @@ bootloader can update flags before Linux starts.
 
 ## Remaining hardware work
 
-1. Verify the logical partition offsets, flash geometry, boot flags and recovery
+1. Run the two steps above on a real unit. Verify boot flags and recovery
    behaviour on a spare board with the same hardware and bootloader.
 2. Verify RAM startup and return to stock before enabling flash access.
    Test a failed boot and an unconfirmed boot with no WAN. The trial timer
