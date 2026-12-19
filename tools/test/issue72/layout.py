@@ -44,6 +44,10 @@ def parse(text):
     return rows
 
 
+def region_name(name, active):
+    return {"linux": active, "image0": "A", "image1": "B"}.get(name, name)
+
+
 def classify(text):
     rows = parse(text)
     # Linux reports rootfs inside the running slot. It is not another allocation.
@@ -58,13 +62,12 @@ def classify(text):
         sizes = {name: size for name, size, _ in rows}
         if not 0 < sizes["rootfs"] < sizes["linux"]:
             raise ValueError("Root filesystem does not fit in its parent")
-        names = {"linux": slot, "image0": "A", "image1": "B"}
         regions = {}
         offset = 0
         for name, size, _ in rows:
             if name == "rootfs":
                 continue
-            regions[names.get(name, name)] = Region(offset, size)
+            regions[region_name(name, slot)] = Region(offset, size)
             offset += size
         return slot, regions
     raise ValueError("Unknown layout or different variant")

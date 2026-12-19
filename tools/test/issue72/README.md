@@ -13,6 +13,23 @@ the host. To classify an existing local copy of a stock partition table, use
 `python3 tools/test/issue72/layout.py path/to/saved-table.txt`. A match only
 identifies the layout. Keep the installer refusal in place.
 
+## Compare reported offsets
+
+On an authorised stock console, save the output of `cat /proc/mtd` and
+`sh offsets.sh` from the same boot as separate local text files. The latter
+only reads offset, size, erase size and write size from sysfs. It never opens
+a flash device. Keep the reports outside the checkout. On the host run
+
+```sh
+python3 tools/test/issue72/slot_b.py saved-table.txt saved-offsets.txt
+```
+
+This compares each reported logical offset and the geometry against the
+table. It rejects incomplete reports, a rootfs outside the running slot,
+and a running slot B. If the stock kernel omits offsets, stop here. Do
+not substitute inferred values. A match cannot prove bad-block remapping,
+image validity, bootloader behaviour or a working fallback.
+
 ## Check the device trees
 
 With the port patches applied to the pinned OpenWrt source and the target
@@ -30,8 +47,12 @@ partition map from its compiled tree. It models contiguous logical partitions
 and counts the nested rootfs only once. The two reports imply a 7.5 MiB
 overlap between the project's slot B map and this variant's stock slot A.
 Both the WiFi calibration block and the start of UBI fall in that overlap.
-The table gives sizes only. Confirm actual offsets and bad-block remapping
-on matching hardware before designing a writable layout.
+The test also compiles a standalone read-only partition map, with no NAND
+controller. It keeps the kernel and WiFi calibration offsets relative to
+slot B from the port's flash tools and assigns the rest of B to UBI. It
+checks the compiled ranges against stock A and all shared areas. This is
+a capacity model only. It does not create a firmware image or change the
+installer, boot flags or board description.
 
 ## Serial prototype
 
@@ -48,6 +69,8 @@ bootloader can update flags before Linux starts.
 1. Verify the logical partition offsets, flash geometry, boot flags and recovery
    behaviour on a spare board with the same hardware and bootloader.
 2. Verify RAM startup and return to stock before enabling flash access.
+   Test a failed boot and an unconfirmed boot with no WAN. The trial timer
+   requires a running system and cannot undo writes to stock A.
 3. Implement and validate a distinct board map across the device tree, slot
    composition, calibration, upgrade path and installer. Preserve refusal on
    every unrecognised combination.

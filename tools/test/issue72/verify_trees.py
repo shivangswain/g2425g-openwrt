@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 from layout import HERE, MIB, Region, classify
+from slot_b import check_bounds, flash_constants, model_b
 
 BOARD = "en7528_nokia_g-2425g"
 NAND = "/spi@1fa10000/nand@0/partitions"
@@ -50,10 +51,12 @@ def check_ram(blob):
     print("RAM tree checked. UART present. No flash, network or optical controller nodes.")
 
 
-def partitions(blob):
+def partitions(blob, node=NAND, readonly=False):
     parts = {}
-    for child in get(blob, "-l", NAND).splitlines():
-        path = NAND + "/" + child
+    for child in get(blob, "-l", node).splitlines():
+        path = node + "/" + child
+        if readonly:
+            require("read-only" in get(blob, "-p", path).split(), f"Missing read-only on {path}")
         label = get(blob, path, "label")
         require(label not in parts, "Duplicate partition in project tree")
         parts[label] = reg(blob, path)
@@ -78,6 +81,38 @@ def compare(parts, name):
     return model
 
 
+def check_variant(parts, stock, tmp):
+    """Round-trip a partition table alone. No flash controller or bootable board."""
+    constants = flash_constants()
+    block = constants["ERASE_BLK"]
+    original = parts["image1"]
+    require(original.length == constants["SLOT_SIZE"], "Project slot size changed")
+    reference = model_b({"B": original})
+    for label in ("ubi", "wifi-cal"):
+        require(reference[label] == parts[label], f"Project {label} layout changed")
+
+    # Flatten the proposed slot into three distinct ranges so no mapping overlaps.
+    ranges = model_b(stock)
+    expected = {key: value for key, value in stock.items() if key != "B"}
+    expected.update(ranges)
+    source = ["/dts-v1/;", "/ { partitions {", 'compatible = "fixed-partitions";',
+              "#address-cells = <1>;", "#size-cells = <1>;"]
+    for name, part in expected.items():
+        source.append(f'partition@{part.start:x} {{ label = "{name}"; '
+                      f'reg = <{part.start:#x} {part.length:#x}>; read-only; }};')
+    source.append("}; };")
+    blob = Path(tmp) / "partition-test.dtb"
+    subprocess.run(["dtc", "-I", "dts", "-O", "dtb", "-o", blob, "-"],
+                   input="\n".join(source), text=True, check=True)
+    result = partitions(blob, "/partitions", readonly=True)
+    require(result == expected, "Compiled variant map differs from model")
+    check_bounds(stock, result, block)
+    for label in ranges:
+        r = result[label]
+        print(f"  Variant {label} [{r.start:#x}, {r.end:#x}) within modelled B.")
+    print("Read-only partition test passed. Stock A and shared areas unchanged in the model.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dts", type=Path, help="Port-patched target/linux/econet/dts")
@@ -93,7 +128,8 @@ def main():
         a = compare(parts, "issue72-A.txt")
         b = compare(parts, "issue72-B.txt")
         require(a == b, "The stock A/B reports disagree")
-        print("Verified the incompatibility model. Neither tree was booted.")
+        check_variant(parts, a, tmp)
+        print("Host tests only. No board was booted.")
 
 
 if __name__ == "__main__":
